@@ -62,7 +62,26 @@ func _run() -> void:
 	world.set_tile_blocked(neighbor, false)
 
 	# Terminal state must prevent clock and task advancement.
-	game._end_lineage_by_death("regression test")
+	# Force a lethal raid inside the actual frame, with a clock boundary due.
+	game.player_actor = game._make_actor(start)
+	game.player_actor["is_player"] = true
+	game.health = 1
+	game.band_adults = 1
+	game.pack["stone"] = 0
+	game.learned_skills.clear()
+	game.wounded_seasons = 0
+	game.ai_bands.clear()
+	var enemy: Dictionary = game._make_ai_band("Test raiders", start, [], Color.RED, 0.0, 4)
+	enemy["attitude"] = "hostile"
+	game.ai_bands.append(enemy)
+	game.season_elapsed = game.SEASON_DURATION - 0.01
+	var raid_turn: int = game.turn
+	var raid_elapsed: float = game.season_elapsed
+	game._process(0.1)
+	check(game.lineage_ended and game.health == 0, "Lethal raid did not terminate lineage")
+	check(game.turn == raid_turn and game.season_elapsed == raid_elapsed, "Clock advanced in lethal frame")
+	if not game.lineage_ended:
+		game._end_lineage_by_death("regression cleanup")
 	var before_turn: int = game.turn
 	var before_elapsed: float = game.season_elapsed
 	var before_food: float = game.food_f
