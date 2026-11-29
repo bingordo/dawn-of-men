@@ -33,6 +33,11 @@ jobs:
           set -euo pipefail
           godot --headless --path . --script tests/navigation.gd 2>&1 | tee navigation.log
           ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' navigation.log
+      - name: Gameplay regression tests
+        run: |
+          set -euo pipefail
+          godot --headless --path . --script tests/gameplay.gd 2>&1 | tee gameplay.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' gameplay.log
       - name: Execute main scene
         run: |
           set -euo pipefail
