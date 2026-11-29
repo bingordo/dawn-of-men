@@ -38,6 +38,32 @@ jobs:
           set -euo pipefail
           timeout 120 godot --headless --path . --quit-after 600 2>&1 | tee smoke.log
           ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' smoke.log
+      - name: Install virtual display
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri imagemagick
+      - name: Render and capture game
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots
+          xvfb-run -a -s "-screen 0 1440x900x24" bash -euo pipefail -c '
+            godot --path . --resolution 1440x900 --position 0,0 > graphics.log 2>&1 &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            sleep 12
+            kill -0 "$pid"
+            import -window root screenshots/startup.png
+            sleep 10
+            kill -0 "$pid"
+            import -window root screenshots/gameplay.png
+          '
+          ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' graphics.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: game-screenshots
+          path: screenshots/*.png
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
