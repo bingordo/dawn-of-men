@@ -38,6 +38,11 @@ jobs:
           set -euo pipefail
           godot --headless --path . --script tests/gameplay.gd 2>&1 | tee gameplay.log
           ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' gameplay.log
+      - name: Task target regression tests
+        run: |
+          set -euo pipefail
+          godot --headless --path . --script tests/task_targets.gd 2>&1 | tee task-targets.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' task-targets.log
       - name: Verify regressions detect original bugs
         if: github.event_name == 'pull_request'
         run: |
@@ -61,6 +66,24 @@ jobs:
           test "$status" = 1
           grep -E 'Rejected destination canceled the task|Actor advanced toward blocked waypoint|Clock advanced in lethal frame' original-gameplay.log
           if grep -E 'Parse Error|SCRIPT ERROR' original-navigation.log original-gameplay.log; then
+            exit 1
+          fi
+      - name: Verify task target regressions detect previous defects
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin 860d42f126f6154c4f5a241707164201de3ae7ab
+          cp main.gd /tmp/task-targets-fixed.gd
+          trap 'cp /tmp/task-targets-fixed.gd main.gd' EXIT
+          git show FETCH_HEAD:main.gd > main.gd
+          status=0
+          timeout 90 godot --headless --path . --script tests/task_targets.gd > previous-task-targets.log 2>&1 || status=$?
+          cat previous-task-targets.log
+          test "$status" = 1
+          grep -F 'Missing ember granted rewards' previous-task-targets.log
+          grep -F 'Singleton mate source created an adult' previous-task-targets.log
+          grep -F 'Removed social target redirected rewards' previous-task-targets.log
+          if grep -E 'Parse Error|SCRIPT ERROR' previous-task-targets.log; then
             exit 1
           fi
       - name: Execute main scene
