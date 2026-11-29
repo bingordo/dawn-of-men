@@ -1,7 +1,7 @@
 name: Godot CI
 on:
   push:
-    branches: [main, 'ci/godot-smoke']
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -28,6 +28,11 @@ jobs:
           set -euo pipefail
           godot --headless --editor --path . --import 2>&1 | tee import.log
           ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' import.log
+      - name: Navigation regression tests
+        run: |
+          set -euo pipefail
+          godot --headless --path . --script tests/navigation.gd 2>&1 | tee navigation.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' navigation.log
       - name: Execute main scene
         run: |
           set -euo pipefail
