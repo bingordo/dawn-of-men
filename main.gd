@@ -462,11 +462,17 @@ func _process(delta: float) -> void:
 				bands_need_redraw = true
 	_check_band_encounters()
 	_check_band_skirmishes()
+	if _run_ended():
+		return
 	_sync_hominin_models(sim_delta)
 	var wildlife_changed := _update_wildlife(sim_delta)
 	_check_predator_encounters()
+	if _run_ended():
+		return
 	var picked_up := _check_collectible_pickups()
 	var task_changed := _update_active_task(sim_delta)
+	if _run_ended():
+		return
 	_advance_clock(sim_delta, delta)
 	ui_refresh_timer += delta
 	if picked_up or ((moved or bands_moved or wildlife_changed) and ui_refresh_timer >= 0.20):
@@ -629,6 +635,16 @@ func _route_actor_to(actor: Dictionary, tile: Vector2i, direct := false) -> bool
 func _update_actor(actor: Dictionary, delta: float, speed: float) -> bool:
 	var position: Vector2 = actor["position"]
 	var target: Vector2 = actor["target"]
+	# A wildfire may invalidate a waypoint after the route was planned.
+	if position != target and not world.has_land_route_point(world.tile_from_world(target)):
+		actor["target"] = position
+		actor["route"] = []
+		actor["moving"] = false
+		actor["travel_speed"] = 0.0
+		if actor["is_player"] and actor["activity"] == "walking":
+			actor["activity"] = "idle"
+			_refresh_action_label()
+		return true
 	var remaining := target - position
 	var distance := remaining.length()
 	var was_moving: bool = actor["moving"]
@@ -649,9 +665,12 @@ func _update_actor(actor: Dictionary, delta: float, speed: float) -> bool:
 			return step > 0.0
 	actor["position"] = target
 	if not route.is_empty():
-		actor["target"] = route.pop_front()
-		actor["moving"] = true
-		return true
+		var next: Vector2 = route.front()
+		if world.has_land_route_point(world.tile_from_world(next)):
+			actor["target"] = route.pop_front()
+			actor["moving"] = true
+			return true
+		route.clear()
 	actor["moving"] = false
 	actor["travel_speed"] = 0.0
 	if actor["is_player"] and actor["activity"] == "walking":
@@ -3229,8 +3248,6 @@ func _refresh_season_bar(tile: Vector2i) -> void:
 func _set_player_destination(tile: Vector2i, announce := true, direct := false) -> void:
 	if _run_ended():
 		return
-	if not active_task.is_empty():
-		_cancel_active_task(true)
 	if announce:
 		movement_key = KEY_NONE
 	if not _route_actor_to(player_actor, tile, direct):
@@ -3239,6 +3256,8 @@ func _set_player_destination(tile: Vector2i, announce := true, direct := false) 
 			var message := "Active wildfire — wait until flames cool." if wildfire_tiles.get(tile_id, {}).get("state", "") == "burning" else ("Pick a destination on land." if not world.has_land_route_point(tile) else "No land route leads there.")
 			_show_toast(message)
 		return
+	if not active_task.is_empty():
+		_cancel_active_task(true)
 	player_actor["activity"] = "walking"
 	player_actor["action_time"] = 0.0
 	_refresh_action_label()

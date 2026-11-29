@@ -56,6 +56,10 @@ func setup() -> void:
 	_build_land_routes()
 
 
+func in_bounds(tile: Vector2i) -> bool:
+	return Rect2i(0, 0, WORLD_WIDTH, WORLD_HEIGHT).has_point(tile)
+
+
 func tile_id(tile: Vector2i) -> int:
 	return tile.y * WORLD_WIDTH + tile.x
 
@@ -91,7 +95,7 @@ func tiles_in_radius(center: Vector2i, radius: int) -> Array[Vector2i]:
 
 
 func terrain_at(tile: Vector2i) -> String:
-	if not Rect2i(0, 0, WORLD_WIDTH, WORLD_HEIGHT).has_point(tile):
+	if not in_bounds(tile):
 		return ""
 	return terrain_tiles[tile_id(tile)]
 
@@ -133,7 +137,9 @@ func get_shoreline_texture(tile: Vector2i) -> ImageTexture:
 
 
 func land_position(position: Vector2) -> bool:
-	var tile := tile_from_world(position)
+	var tile := Vector2i(map_coordinates(position).round())
+	if not in_bounds(tile):
+		return false
 	if terrain_at(tile) in ["river", "lake"]:
 		return false
 	var shore: Dictionary = shoreline_tiles.get(tile_id(tile), {})
@@ -145,7 +151,7 @@ func land_position(position: Vector2) -> bool:
 
 
 func land_segment_clear(from: Vector2, to: Vector2) -> bool:
-	if not land_position(to):
+	if not land_position(from) or not land_position(to):
 		return false
 	var first := tile_from_world(from)
 	var last := tile_from_world(to)
@@ -163,18 +169,22 @@ func land_segment_clear(from: Vector2, to: Vector2) -> bool:
 
 
 func nearest_land_tile(tile: Vector2i) -> Vector2i:
-	if land_routes.has_point(tile_id(tile)):
+	if has_land_route_point(tile):
 		return tile
 	var id := land_routes.get_closest_point(tile_center(tile.x, tile.y))
 	return tile_from_world(land_routes.get_point_position(id))
 
 
 func has_land_route_point(tile: Vector2i) -> bool:
+	if not in_bounds(tile):
+		return false
 	var id := tile_id(tile)
 	return land_routes.has_point(id) and not land_routes.is_point_disabled(id)
 
 
 func set_tile_blocked(tile: Vector2i, blocked: bool) -> void:
+	if not in_bounds(tile):
+		return
 	var id := tile_id(tile)
 	if land_routes.has_point(id):
 		land_routes.set_point_disabled(id, blocked)
@@ -183,7 +193,7 @@ func set_tile_blocked(tile: Vector2i, blocked: bool) -> void:
 func find_route(origin: Vector2, tile: Vector2i, direct := false) -> Dictionary:
 	var origin_id := tile_id(tile_from_world(origin))
 	var destination_id := tile_id(tile)
-	if terrain_at(tile).is_empty() or not land_routes.has_point(origin_id) or not land_routes.has_point(destination_id):
+	if not land_position(origin) or not land_routes.has_point(origin_id) or not has_land_route_point(tile):
 		return {"ok": false, "route": []}
 	var route: Array[Vector2] = []
 	if direct:

@@ -1,0 +1,101 @@
+name: Godot CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Godot
+        run: |
+          set -euo pipefail
+          version=4.7.2-stable
+          archive="Godot_v${version}_linux.x86_64.zip"
+          curl --fail --location --retry 2 "https://github.com/godotengine/godot-builds/releases/download/${version}/${archive}" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install "/tmp/godot/Godot_v${version}_linux.x86_64" /usr/local/bin/godot
+          godot --version
+      - name: Import and parse project
+        run: |
+          set -euo pipefail
+          godot --headless --editor --path . --import 2>&1 | tee import.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' import.log
+      - name: Navigation regression tests
+        run: |
+          set -euo pipefail
+          godot --headless --path . --script tests/navigation.gd 2>&1 | tee navigation.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' navigation.log
+      - name: Gameplay regression tests
+        run: |
+          set -euo pipefail
+          godot --headless --path . --script tests/gameplay.gd 2>&1 | tee gameplay.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' gameplay.log
+      - name: Verify regressions detect original bugs
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          # Restore only production files, preserving current regression tests.
+          git fetch --depth=1 origin 488c8d83eae7530824f6f255192b5a823f5075a5
+          cp main.gd /tmp/fixed-main.gd
+          cp world_map.gd /tmp/fixed-world_map.gd
+          trap 'cp /tmp/fixed-main.gd main.gd; cp /tmp/fixed-world_map.gd world_map.gd' EXIT
+          git show FETCH_HEAD:world_map.gd > world_map.gd
+          status=0
+          timeout 90 godot --headless --path . --script tests/navigation.gd > original-navigation.log 2>&1 || status=$?
+          cat original-navigation.log
+          test "$status" = 1
+          grep -E 'Outside (position|route point|destination) accepted|Blocked direct destination' original-navigation.log
+          cp /tmp/fixed-world_map.gd world_map.gd
+          git show FETCH_HEAD:main.gd > main.gd
+          status=0
+          timeout 90 godot --headless --path . --script tests/gameplay.gd > original-gameplay.log 2>&1 || status=$?
+          cat original-gameplay.log
+          test "$status" = 1
+          grep -E 'Rejected destination canceled the task|Actor advanced toward blocked waypoint|Clock advanced in lethal frame' original-gameplay.log
+          if grep -E 'Parse Error|SCRIPT ERROR' original-navigation.log original-gameplay.log; then
+            exit 1
+          fi
+      - name: Execute main scene
+        run: |
+          set -euo pipefail
+          timeout 120 godot --headless --path . --quit-after 600 2>&1 | tee smoke.log
+          ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' smoke.log
+      - name: Install virtual display
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri imagemagick
+      - name: Render and capture game
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p screenshots
+          xvfb-run -a -s "-screen 0 1440x900x24" bash -euo pipefail -c '
+            godot --audio-driver Dummy --path . --resolution 1440x900 --position 0,0 > graphics.log 2>&1 &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            sleep 12
+            kill -0 "$pid"
+            import -window root screenshots/startup.png
+            sleep 10
+            kill -0 "$pid"
+            import -window root screenshots/gameplay.png
+          '
+          ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' graphics.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: game-screenshots
+          path: screenshots/*.png
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: godot-logs
+          path: '*.log'
