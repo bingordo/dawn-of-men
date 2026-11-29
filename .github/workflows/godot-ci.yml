@@ -47,7 +47,7 @@ jobs:
           set -euo pipefail
           mkdir -p screenshots
           xvfb-run -a -s "-screen 0 1440x900x24" bash -euo pipefail -c '
-            godot --path . --resolution 1440x900 --position 0,0 > graphics.log 2>&1 &
+            godot --audio-driver Dummy --path . --resolution 1440x900 --position 0,0 > graphics.log 2>&1 &
             pid=$!
             trap "kill $pid 2>/dev/null || true" EXIT
             sleep 12
