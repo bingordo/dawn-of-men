@@ -2163,8 +2163,58 @@ func _update_active_task(sim_delta: float) -> bool:
 	return true
 
 
+func _task_animal(extra: Dictionary, kind: String) -> Dictionary:
+	var target: Dictionary = extra.get("target", {})
+	for animal in wildlife:
+		if not is_same(animal, target):
+			continue
+		if not animal.get(kind, false) or animal["species"] != extra.get("species", ""):
+			return {}
+		if int(animal.get("slain_seasons", 0)) > 0 or float(animal["opacity"]) < 0.25:
+			return {}
+		var pos: Vector2 = player_actor["position"]
+		var at: Vector2 = animal["at"]
+		if pos.distance_squared_to(at) <= HUNT_RANGE * HUNT_RANGE and world.land_segment_clear(pos, at):
+			return animal
+	return {}
+
+
+func _task_band(extra: Dictionary) -> int:
+	var target: Dictionary = extra.get("target", {})
+	for i in range(ai_bands.size()):
+		if not is_same(ai_bands[i], target):
+			continue
+		if _is_paranthropus_band(i) or ai_bands[i].get("attitude", "friendly") == "hostile":
+			return -1
+		var pos: Vector2 = player_actor["position"]
+		var at: Vector2 = ai_bands[i]["position"]
+		if pos.distance_squared_to(at) <= MATE_RANGE * MATE_RANGE and world.land_segment_clear(pos, at):
+			return i
+	return -1
+
+
 func _complete_active_task() -> void:
-	var task := active_task.duplicate(true)
+	# Keep target dictionary identity when copying task metadata.
+	var task := active_task.duplicate()
+	var details: Dictionary = task["extra"]
+	var kind := str(task["kind"])
+	var invalid := false
+	match kind:
+		"hunt":
+			invalid = _task_animal(details, "is_prey").is_empty()
+		"fight_predator":
+			invalid = _task_animal(details, "is_predator").is_empty()
+		"share", "mate":
+			var index := _task_band(details)
+			invalid = index < 0
+			if not invalid and kind == "mate" and not has_mate:
+				invalid = band_adults >= MAX_PLAYER_ADULTS or int(ai_bands[index]["size"]) <= 1
+		"ember":
+			invalid = not _can_recover_ember(task["tile"])
+	if invalid:
+		_cancel_active_task(true)
+		_event("Action canceled: the target is no longer available.")
+		return
 	active_task.clear()
 	player_actor["activity"] = "idle"
 	player_actor["action_time"] = 0.0
@@ -2185,7 +2235,7 @@ func _complete_active_task() -> void:
 				var marrow := " and cracked marrow" if _has_skill("stone_flaking") else ""
 				_event("SCAVENGE  /  You recover meat%s from a predator kill. Food +%d, cohesion +%d." % [marrow, scavenge_gain, cohesion_gain])
 		"hunt":
-			var prey := _nearby_huntable_prey()
+			var prey := _task_animal(extra, "is_prey")
 			var species_name := str(extra.get("species", "prey"))
 			var used_stone := int(pack["stone"]) > 0
 			var hunt_gain := _hunt_food_gain()
@@ -2259,7 +2309,7 @@ func _complete_active_task() -> void:
 			var tinder_note := " (Tinder used)" if used_tinder else ""
 			_event("%s%s Food −%d, knowledge +%d." % [practice, tinder_note, cost, knowledge_gain])
 		"fight_predator":
-			var pred := _nearby_fightable_predator()
+			var pred := _task_animal(extra, "is_predator")
 			var species_name := str(extra.get("species", "predator"))
 			var used_flint := int(pack["stone"]) > 0
 			var player_str := _player_combat_strength(true)
@@ -2296,7 +2346,7 @@ func _complete_active_task() -> void:
 				_event("PREDATOR DRIVEN OFF  /  You clash fiercely and drive off a %s. Health −10, food −2, cohesion +%d." % [species_name, c_gain])
 				_change_health(-10, "wounds from fighting a %s" % species_name)
 		"share":
-			var band_index := int(extra.get("band_index", 0))
+			var band_index := _task_band(extra)
 			band_shares_completed += 1
 			band_share_ready_turn[band_index] = turn + SHARE_CAMP_COOLDOWN
 			var is_kin_band := false
@@ -2337,7 +2387,7 @@ func _complete_active_task() -> void:
 			cohesion += cohesion_gain
 			_event("NEANDERTHAL MEETING  /  Two human groups share a refuge. Food −5, cohesion +%d. Shared descendants recorded." % cohesion_gain)
 		"mate":
-			var source_idx := int(extra.get("band_index", -1))
+			var source_idx := _task_band(extra)
 			var mate_joined_now := false
 			if not has_mate:
 				has_mate = true
@@ -2705,7 +2755,7 @@ func _on_gather() -> void:
 	var tile_id: int = world.tile_id(tile)
 	var pred := _nearby_fightable_predator()
 	if not pred.is_empty():
-		_start_task("fight_predator", "fighting", TASK_FIGHT_DURATION, {"species": str(pred["species"])})
+		_start_task("fight_predator", "fighting", TASK_FIGHT_DURATION, {"species": str(pred["species"]), "target": pred})
 		return
 	if carcass_sites.has(tile_id):
 		if _scavenge_food_gain(tile) == 0:
@@ -2716,7 +2766,7 @@ func _on_gather() -> void:
 	if not prey.is_empty():
 		if _hunt_food_gain() == 0:
 			return
-		_start_task("hunt", "hunting", TASK_HUNT_DURATION, {"species": str(prey["species"])})
+		_start_task("hunt", "hunting", TASK_HUNT_DURATION, {"species": str(prey["species"]), "target": prey})
 		return
 	if _forage_food_gain(tile) == 0:
 		return
@@ -2850,7 +2900,7 @@ func _on_encounter() -> void:
 		var band_index := _nearby_shareable_band()
 		var share_cost := _share_cost_for_band(band_index)
 		_change_food(-float(share_cost))
-		_start_task("share", "meeting", TASK_SHARE_DURATION, {"food_paid": float(share_cost), "band_index": band_index})
+		_start_task("share", "meeting", TASK_SHARE_DURATION, {"food_paid": float(share_cost), "target": ai_bands[band_index]})
 		return
 	if not _kinship_blocker().is_empty():
 		return
@@ -2882,11 +2932,15 @@ func _kinship_blocker() -> String:
 
 
 func _nearby_mate_band() -> int:
+	if not has_mate and band_adults >= MAX_PLAYER_ADULTS:
+		return -1
 	var position: Vector2 = player_actor["position"]
 	var best_idx := -1
 	var best_dist := MATE_RANGE * MATE_RANGE
 	for i in range(ai_bands.size()):
 		if _is_paranthropus_band(i) or str(ai_bands[i].get("attitude", "friendly")) == "hostile":
+			continue
+		if not has_mate and int(ai_bands[i].get("size", 1)) <= 1:
 			continue
 		var band_position: Vector2 = ai_bands[i]["position"]
 		var d := position.distance_squared_to(band_position)
@@ -2917,7 +2971,7 @@ func _on_mate() -> void:
 		return
 	var source_idx := _nearby_mate_band()
 	_change_food(-float(MATING_FOOD_COST))
-	_start_task("mate", "pairing", TASK_MATE_DURATION, {"food_paid": float(MATING_FOOD_COST), "band_index": source_idx})
+	_start_task("mate", "pairing", TASK_MATE_DURATION, {"food_paid": float(MATING_FOOD_COST), "target": ai_bands[source_idx]})
 
 
 func _complete_succession() -> void:
