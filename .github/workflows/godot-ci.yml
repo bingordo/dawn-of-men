@@ -38,6 +38,31 @@ jobs:
           set -euo pipefail
           godot --headless --path . --script tests/gameplay.gd 2>&1 | tee gameplay.log
           ! grep -E 'SCRIPT ERROR|Parse Error|ERROR:' gameplay.log
+      - name: Verify regressions detect original bugs
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          # Restore only production files, preserving current regression tests.
+          git fetch --depth=1 origin 488c8d83eae7530824f6f255192b5a823f5075a5
+          cp main.gd /tmp/fixed-main.gd
+          cp world_map.gd /tmp/fixed-world_map.gd
+          trap 'cp /tmp/fixed-main.gd main.gd; cp /tmp/fixed-world_map.gd world_map.gd' EXIT
+          git show FETCH_HEAD:world_map.gd > world_map.gd
+          status=0
+          timeout 90 godot --headless --path . --script tests/navigation.gd > original-navigation.log 2>&1 || status=$?
+          cat original-navigation.log
+          test "$status" = 1
+          grep -E 'Outside (position|route point|destination) accepted|Blocked direct destination' original-navigation.log
+          cp /tmp/fixed-world_map.gd world_map.gd
+          git show FETCH_HEAD:main.gd > main.gd
+          status=0
+          timeout 90 godot --headless --path . --script tests/gameplay.gd > original-gameplay.log 2>&1 || status=$?
+          cat original-gameplay.log
+          test "$status" = 1
+          grep -E 'Rejected destination canceled the task|Actor advanced toward blocked waypoint|Clock advanced in lethal frame' original-gameplay.log
+          if grep -E 'Parse Error|SCRIPT ERROR' original-navigation.log original-gameplay.log; then
+            exit 1
+          fi
       - name: Execute main scene
         run: |
           set -euo pipefail
